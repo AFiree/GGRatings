@@ -1,45 +1,102 @@
+
+'use strict';
+
+// =============================================
+// GGRATINGS — ОСНОВНОЙ JAVASCRIPT
+// =============================================
+
+// Данные игр и состояние загрузки
 let allGames = [];
 let gamesLoadedOnce = false;
 
+// Общие модули Firebase
+const firestoreModule = import(
+    'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js'
+);
+
+const authModule = import(
+    'https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js'
+);
+
 // =============================================
-// ЛАБОРАТОРНАЯ РАБОТА №6
-// Чтение и добавление игр в Firestore
+// ИНИЦИАЛИЗАЦИЯ САЙТА
 // =============================================
 
-// Ждём загрузки страницы
 document.addEventListener('DOMContentLoaded', function () {
-    console.log('✅ Страница загружена');
+    console.log('Страница GGRatings загружена.');
 
-    waitForFirebase();
     setupAddGameForm();
     setupCardHandlers();
     setupEditForm();
     setupAuth();
     setupFilters();
+    setupLeaderboard();
+    setupBurgerMenu();
+    setupGlobalHandlers();
 
-    // Закрытие бургер-меню после выбора пункта
-    const burgerToggle = document.getElementById('burger-toggle');
-    const navItems = document.querySelectorAll('.main-nav a, .main-nav button');
-
-    navItems.forEach(item => {
-        item.addEventListener('click', () => {
-            if (burgerToggle) {
-                burgerToggle.checked = false;
-            }
+    waitForFirebase()
+        .then(function () {
+            console.log('Firebase готов к работе.');
+            loadGames();
+        })
+        .catch(function (error) {
+            console.error('Ошибка инициализации Firebase:', error);
+            showError('Не удалось подключиться к Firebase.');
         });
-    });
 });
 
 // =============================================
 // ОЖИДАНИЕ ИНИЦИАЛИЗАЦИИ FIREBASE
 // =============================================
 
-function waitForFirebase() {
-    if (window.db) {
-        console.log('✅ Firebase готов, начинаем загрузку игр');
-        loadGames();
-    } else {
-        setTimeout(waitForFirebase, 100);
+async function waitForFirebase() {
+    const maxAttempts = 100;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        if (window.firebaseReady && window.db && window.auth) {
+            return;
+        }
+
+        await new Promise(resolve => setTimeout(resolve, 100));
+    }
+
+    throw new Error('Время ожидания Firebase истекло.');
+}
+
+// =============================================
+// ОБЩИЕ ОБРАБОТЧИКИ
+// =============================================
+
+function setupBurgerMenu() {
+    const burgerToggle = document.getElementById('burger-toggle');
+
+    if (!burgerToggle) return;
+
+    const navItems = document.querySelectorAll(
+        '.main-nav a, .main-nav button'
+    );
+
+    navItems.forEach(function (item) {
+        item.addEventListener('click', function () {
+            burgerToggle.checked = false;
+        });
+    });
+}
+
+function setupGlobalHandlers() {
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') {
+            closeModal('edit-modal');
+            closeModal('auth-modal');
+        }
+    });
+}
+
+function closeModal(id) {
+    const modal = document.getElementById(id);
+
+    if (modal) {
+        modal.style.display = 'none';
     }
 }
 
@@ -49,6 +106,8 @@ function waitForFirebase() {
 
 function showSkeletons(count = 3) {
     const container = document.getElementById('games-container');
+
+    if (!container) return;
 
     container.innerHTML = '';
 
@@ -73,63 +132,59 @@ function showSkeletons(count = 3) {
 // =============================================
 
 async function loadGames() {
+    const container = document.getElementById('games-container');
+
+    if (!container || !window.db) return;
+
     try {
         if (!gamesLoadedOnce) {
             showSkeletons();
         }
 
-        const { collection, getDocs } = await import(
-            'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js'
-        );
+        const { collection, getDocs } = await firestoreModule;
 
         const gamesCollection = collection(window.db, 'games');
-
-        console.log('📚 Запрашиваем игры из коллекции "games"...');
-
         const querySnapshot = await getDocs(gamesCollection);
 
-        console.log('📦 Получено документов:', querySnapshot.size);
-
-        const games = [];
-
-        querySnapshot.forEach(function (doc) {
-            games.push({
-                id: doc.id,
-                ...doc.data()
-            });
+        allGames = querySnapshot.docs.map(function (document) {
+            return {
+                id: document.id,
+                ...document.data()
+            };
         });
 
-        console.log('🎮 Игры:', games);
-
-        allGames = games;
+        console.log('Загружено игр:', allGames.length);
 
         applyFilters();
 
         gamesLoadedOnce = true;
 
     } catch (error) {
-        console.error('❌ Ошибка при загрузке игр:', error);
+        console.error('Ошибка загрузки игр:', error);
         showError();
     }
 }
 
 // =============================================
-// ЛАБОРАТОРНАЯ №11: ПРИМЕНЕНИЕ ФИЛЬТРОВ
+// ПОИСК, ФИЛЬТРАЦИЯ И СОРТИРОВКА
 // =============================================
 
 function applyFilters() {
-    const searchText = document
-        .getElementById('search-input')
-        .value
-        .trim()
-        .toLowerCase();
+    const searchInput = document.getElementById('search-input');
+    const genreFilter = document.getElementById('genre-filter');
+    const ratingFilter = document.getElementById('rating-filter');
+    const sortFilter = document.getElementById('sort-filter');
 
-    const genre = document.getElementById('genre-filter').value;
+    if (!searchInput || !genreFilter || !ratingFilter || !sortFilter) {
+        renderGames(allGames);
+        return;
+    }
 
-    const ratingValue = document.getElementById('rating-filter').value;
+    const searchText = searchInput.value.trim().toLowerCase();
+    const genre = genreFilter.value;
+    const ratingValue = ratingFilter.value;
     const minRating = ratingValue === '' ? null : Number(ratingValue);
-
-    const sortType = document.getElementById('sort-filter').value;
+    const sortType = sortFilter.value;
 
     let filteredGames = allGames.filter(function (game) {
         const title = (game.title || '').toLowerCase();
@@ -150,11 +205,15 @@ function applyFilters() {
 
     switch (sortType) {
         case 'rating-desc':
-            filteredGames.sort((a, b) => Number(b.rating) - Number(a.rating));
+            filteredGames.sort((a, b) =>
+                Number(b.rating) - Number(a.rating)
+            );
             break;
 
         case 'rating-asc':
-            filteredGames.sort((a, b) => Number(a.rating) - Number(b.rating));
+            filteredGames.sort((a, b) =>
+                Number(a.rating) - Number(b.rating)
+            );
             break;
 
         case 'title-asc':
@@ -172,8 +231,11 @@ function applyFilters() {
 
     renderGames(filteredGames);
 
-    document.getElementById('results-count').textContent =
-        `Найдено: ${filteredGames.length}`;
+    const resultsCount = document.getElementById('results-count');
+
+    if (resultsCount) {
+        resultsCount.textContent = `Найдено: ${filteredGames.length}`;
+    }
 }
 
 function setupFilters() {
@@ -182,6 +244,16 @@ function setupFilters() {
     const ratingFilter = document.getElementById('rating-filter');
     const sortFilter = document.getElementById('sort-filter');
     const resetButton = document.getElementById('reset-filters');
+
+    if (
+        !searchInput ||
+        !genreFilter ||
+        !ratingFilter ||
+        !sortFilter ||
+        !resetButton
+    ) {
+        return;
+    }
 
     searchInput.addEventListener('input', applyFilters);
     genreFilter.addEventListener('change', applyFilters);
@@ -205,10 +277,17 @@ function setupFilters() {
 function renderGames(games) {
     const container = document.getElementById('games-container');
 
+    if (!container) return;
+
     container.innerHTML = '';
 
     if (games.length === 0) {
-        container.innerHTML = '<p id="loading">Пока нет игр в базе данных</p>';
+        const message = document.createElement('p');
+
+        message.id = 'loading';
+        message.textContent = 'Пока нет игр в базе данных';
+
+        container.appendChild(message);
         return;
     }
 
@@ -217,36 +296,66 @@ function renderGames(games) {
         card.className = 'game-card';
         card.dataset.id = game.id;
 
-        card.innerHTML = `
-            <img src="${game.imageUrl || 'https://via.placeholder.com/280x150'}"
-                 alt="${game.title}"
-                 class="game-image">
+        const image = document.createElement('img');
+        image.className = 'game-image';
+        image.alt = game.title || 'Изображение игры';
 
-            <h3 class="game-title">${game.title}</h3>
+        const imageUrl = game.imageUrl || '';
+        const validImageUrl = isValidHttpUrl(imageUrl);
 
-            <p class="game-short">Жанр: ${game.genre || 'Не указан'}</p>
+        image.src = validImageUrl
+            ? imageUrl
+            : 'https://via.placeholder.com/280x150';
 
-            <p class="game-rating">
-                ⭐ Рейтинг: ${game.rating ?? 'Нет оценки'}/10
-            </p>
+        image.onerror = function () {
+            image.onerror = null;
+            image.src = 'https://via.placeholder.com/280x150';
+        };
 
-            <div class="card-actions">
-                <button class="edit-btn" data-id="${game.id}">
-                    ✏️ Редактировать
-                </button>
+        const title = document.createElement('h3');
+        title.className = 'game-title';
+        title.textContent = game.title || 'Без названия';
 
-                <button class="delete-btn" data-id="${game.id}">
-                    🗑️ Удалить
-                </button>
-            </div>
-        `;
+        const genre = document.createElement('p');
+        genre.className = 'game-short';
+        genre.textContent = `Жанр: ${game.genre || 'Не указан'}`;
+
+        const rating = document.createElement('p');
+        rating.className = 'game-rating';
+        rating.textContent =
+            `⭐ Рейтинг: ${game.rating ?? 'Нет оценки'}/10`;
+
+        const actions = document.createElement('div');
+        actions.className = 'card-actions';
+
+        const editButton = document.createElement('button');
+        editButton.className = 'edit-btn';
+        editButton.dataset.id = game.id;
+        editButton.textContent = '✏️ Редактировать';
+
+        const deleteButton = document.createElement('button');
+        deleteButton.className = 'delete-btn';
+        deleteButton.dataset.id = game.id;
+        deleteButton.textContent = '🗑️ Удалить';
+
+        actions.append(editButton, deleteButton);
+        card.append(image, title, genre, rating, actions);
 
         container.appendChild(card);
     });
 
-    console.log('✅ Отрисовано карточек:', games.length);
+    console.log('Отрисовано карточек:', games.length);
 }
 
+function isValidHttpUrl(value) {
+    try {
+        const url = new URL(value);
+
+        return url.protocol === 'http:' || url.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
 
 // =============================================
 // ОБРАБОТЧИКИ КНОПОК КАРТОЧЕК
@@ -255,32 +364,33 @@ function renderGames(games) {
 function setupCardHandlers() {
     const container = document.getElementById('games-container');
 
+    if (!container) return;
+
     container.addEventListener('click', function (event) {
         const deleteButton = event.target.closest('.delete-btn');
         const editButton = event.target.closest('.edit-btn');
 
         if (deleteButton) {
-            const id = deleteButton.dataset.id;
-            deleteGame(id);
+            deleteGame(deleteButton.dataset.id);
         }
 
         if (editButton) {
-            const id = editButton.dataset.id;
-            openEditModal(id);
+            openEditModal(editButton.dataset.id);
         }
     });
 }
 
 // =============================================
-// УДАЛЕНИЕ ИГРЫ ИЗ FIRESTORE
+// УДАЛЕНИЕ ИГРЫ
 // =============================================
 
 async function deleteGame(id) {
-    const confirmed = confirm(
-        'Вы действительно хотите удалить эту игру?'
-    );
+    if (!window.db) {
+        alert('Firebase ещё не готов.');
+        return;
+    }
 
-    if (!confirmed) {
+    if (!confirm('Вы действительно хотите удалить эту игру?')) {
         return;
     }
 
@@ -291,46 +401,31 @@ async function deleteGame(id) {
     const button = card?.querySelector('.delete-btn');
 
     try {
-        if (!window.db) {
-            throw new Error('Firebase ещё не готов.');
-        }
-
         if (button) {
             button.disabled = true;
             button.textContent = 'Удаление...';
         }
 
-        const { doc, deleteDoc } = await import(
-            'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js'
-        );
+        const { doc, deleteDoc } = await firestoreModule;
 
         await deleteDoc(doc(window.db, 'games', id));
 
-        console.log('✅ Игра успешно удалена:', id);
+        allGames = allGames.filter(game => game.id !== id);
 
-        allGames = allGames.filter(function (game) {
-            return game.id !== id;
-        });
+        console.log('Игра удалена:', id);
 
         if (card) {
             card.style.transition = 'opacity 0.3s, transform 0.3s';
             card.style.opacity = '0';
             card.style.transform = 'scale(0.9)';
 
-            setTimeout(function () {
-                card.remove();
-
-                const container = document.getElementById('games-container');
-
-                if (!container.querySelector('.game-card')) {
-                    container.innerHTML =
-                        '<p id="loading">Пока нет игр в базе данных</p>';
-                }
-            }, 300);
+            await new Promise(resolve => setTimeout(resolve, 300));
         }
 
+        applyFilters();
+
     } catch (error) {
-        console.error('❌ Ошибка при удалении игры:', error);
+        console.error('Ошибка удаления игры:', error);
 
         alert('Не удалось удалить игру. Проверьте консоль.');
 
@@ -342,14 +437,16 @@ async function deleteGame(id) {
 }
 
 // =============================================
-// ОТКРЫТИЕ ОКНА РЕДАКТИРОВАНИЯ
+// РЕДАКТИРОВАНИЕ ИГР
 // =============================================
 
 async function openEditModal(id) {
     try {
-        const { doc, getDoc } = await import(
-            'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js'
-        );
+        if (!window.db) {
+            throw new Error('Firebase ещё не готов.');
+        }
+
+        const { doc, getDoc } = await firestoreModule;
 
         const gameRef = doc(window.db, 'games', id);
         const gameSnap = await getDoc(gameRef);
@@ -365,26 +462,23 @@ async function openEditModal(id) {
         document.getElementById('edit-title').value = game.title || '';
         document.getElementById('edit-genre').value = game.genre || '';
         document.getElementById('edit-rating').value = game.rating ?? '';
-        document.getElementById('edit-imageUrl').value = game.imageUrl || '';
+        document.getElementById('edit-imageUrl').value =
+            game.imageUrl || '';
 
         document.getElementById('edit-modal').style.display = 'flex';
 
-        console.log('✏️ Загружены данные игры:', game);
-
     } catch (error) {
-        console.error('❌ Ошибка при открытии редактора:', error);
+        console.error('Ошибка открытия редактора:', error);
         alert('Не удалось загрузить данные игры.');
     }
 }
-
- // =============================================
- // НАСТРОЙКА ФОРМЫ РЕДАКТИРОВАНИЯ
- // =============================================
 
 function setupEditForm() {
     const form = document.getElementById('edit-form');
     const modal = document.getElementById('edit-modal');
     const cancelButton = document.getElementById('cancel-edit');
+
+    if (!form || !modal || !cancelButton) return;
 
     form.addEventListener('submit', async function (event) {
         event.preventDefault();
@@ -402,16 +496,24 @@ function setupEditForm() {
                 throw new Error('Firebase ещё не готов.');
             }
 
-            if (!title || !genre || Number.isNaN(rating) || rating < 0 || rating > 10) {
+            if (
+                !title ||
+                !genre ||
+                !Number.isFinite(rating) ||
+                rating < 0 ||
+                rating > 10
+            ) {
                 throw new Error('Проверьте правильность заполнения полей.');
+            }
+
+            if (imageUrl && !isValidHttpUrl(imageUrl)) {
+                throw new Error('Укажите корректную ссылку на изображение.');
             }
 
             button.disabled = true;
             button.textContent = 'Сохранение...';
 
-            const { doc, updateDoc } = await import(
-                'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js'
-            );
+            const { doc, updateDoc } = await firestoreModule;
 
             await updateDoc(doc(window.db, 'games', id), {
                 title: title,
@@ -420,17 +522,15 @@ function setupEditForm() {
                 imageUrl: imageUrl
             });
 
-            console.log('✅ Игра успешно обновлена:', id);
-
-            modal.style.display = 'none';
+            closeModal('edit-modal');
 
             await loadGames();
 
             alert('Игра успешно обновлена!');
 
         } catch (error) {
-            console.error('❌ Ошибка при обновлении игры:', error);
-            alert('Не удалось сохранить изменения. Проверьте консоль.');
+            console.error('Ошибка обновления игры:', error);
+            alert(error.message || 'Не удалось сохранить изменения.');
 
         } finally {
             button.disabled = false;
@@ -439,28 +539,24 @@ function setupEditForm() {
     });
 
     cancelButton.addEventListener('click', function () {
-        modal.style.display = 'none';
+        closeModal('edit-modal');
     });
 
     modal.addEventListener('click', function (event) {
         if (event.target === modal) {
-            modal.style.display = 'none';
-        }
-    });
-
-    document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape') {
-            modal.style.display = 'none';
+            closeModal('edit-modal');
         }
     });
 }
 
 // =============================================
-// НАСТРОЙКА ФОРМЫ ДОБАВЛЕНИЯ ИГР
+// ДОБАВЛЕНИЕ ИГР
 // =============================================
 
 function setupAddGameForm() {
     const form = document.getElementById('add-game-form');
+
+    if (!form) return;
 
     form.addEventListener('submit', async function (event) {
         event.preventDefault();
@@ -470,14 +566,29 @@ function setupAddGameForm() {
 
         try {
             if (!window.db) {
-                throw new Error('Firebase ещё не готов. Попробуйте позже.');
+                throw new Error('Firebase ещё не готов.');
             }
 
             const title = document.getElementById('title').value.trim();
             const genre = document.getElementById('genre').value.trim();
             const rating = Number(document.getElementById('rating').value);
             const imageUrl = document.getElementById('imageUrl').value.trim();
-            const releaseDate = document.getElementById('releaseDate').value;
+            const releaseDate =
+                document.getElementById('releaseDate').value;
+
+            if (
+                !title ||
+                !genre ||
+                !Number.isFinite(rating) ||
+                rating < 0 ||
+                rating > 10
+            ) {
+                throw new Error('Проверьте правильность заполнения полей.');
+            }
+
+            if (imageUrl && !isValidHttpUrl(imageUrl)) {
+                throw new Error('Укажите корректную ссылку на изображение.');
+            }
 
             const gameData = {
                 title: title,
@@ -490,18 +601,14 @@ function setupAddGameForm() {
             button.disabled = true;
             button.textContent = 'Сохранение...';
 
-            const { collection, addDoc } = await import(
-                'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js'
-            );
+            const { collection, addDoc } = await firestoreModule;
 
             const docRef = await addDoc(
                 collection(window.db, 'games'),
                 gameData
             );
 
-            console.log('✅ Игра успешно добавлена!');
-            console.log('🆔 ID документа:', docRef.id);
-            console.log('🎮 Данные игры:', gameData);
+            console.log('Игра добавлена:', docRef.id);
 
             form.reset();
 
@@ -511,9 +618,11 @@ function setupAddGameForm() {
             await loadGames();
 
         } catch (error) {
-            console.error('❌ Ошибка при добавлении игры:', error);
+            console.error('Ошибка добавления игры:', error);
 
-            message.textContent = '❌ Не удалось добавить игру. Проверьте консоль.';
+            message.textContent =
+                error.message || 'Не удалось добавить игру.';
+
             message.style.color = 'red';
 
         } finally {
@@ -522,10 +631,6 @@ function setupAddGameForm() {
         }
     });
 }
-
-// =============================================
-// СООБЩЕНИЕ ФОРМЫ
-// =============================================
 
 function getFormMessage() {
     let message = document.getElementById('form-message');
@@ -543,42 +648,32 @@ function getFormMessage() {
 }
 
 // =============================================
-// СООБЩЕНИЕ ОБ ОШИБКЕ ЗАГРУЗКИ
+// ОШИБКИ ЗАГРУЗКИ
 // =============================================
 
-function showError() {
+function showError(message = 'Ошибка загрузки игр. Проверьте консоль (F12).') {
     const container = document.getElementById('games-container');
 
-    container.innerHTML = `
-        <p style="color: red;">
-            ❌ Ошибка загрузки игр. Проверь консоль (F12).
-        </p>
-    `;
+    if (!container) return;
+
+    const errorMessage = document.createElement('p');
+
+    errorMessage.style.color = 'red';
+    errorMessage.textContent = `❌ ${message}`;
+
+    container.replaceChildren(errorMessage);
 }
 
 // =============================================
-// ЛАБОРАТОРНАЯ №8: АВТОРИЗАЦИЯ
+// АУТЕНТИФИКАЦИЯ FIREBASE
 // =============================================
-
-// ОЖИДАНИЕ ИНИЦИАЛИЗАЦИИ AUTH
-
-async function waitForAuth() {
-    while (!window.auth) {
-        await new Promise(resolve => setTimeout(resolve, 100));
-    }
-
-    return window.auth;
-}
-
-// НАСТРОЙКА АВТОРИЗАЦИИ
 
 async function setupAuth() {
     try {
-        const auth = await waitForAuth();
+        await waitForFirebase();
 
-        const { onAuthStateChanged } = await import(
-            'https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js'
-        );
+        const { onAuthStateChanged, signOut } = await authModule;
+        const auth = window.auth;
 
         const modal = document.getElementById('auth-modal');
         const loginButton = document.getElementById('login-btn');
@@ -587,23 +682,28 @@ async function setupAuth() {
         const registerForm = document.getElementById('register-form');
         const logoutButton = document.getElementById('logout-btn');
 
+        if (
+            !modal ||
+            !loginButton ||
+            !closeButton ||
+            !loginForm ||
+            !registerForm ||
+            !logoutButton
+        ) {
+            return;
+        }
+
         loginButton.addEventListener('click', function () {
             modal.style.display = 'flex';
         });
 
         closeButton.addEventListener('click', function () {
-            modal.style.display = 'none';
+            closeModal('auth-modal');
         });
 
         modal.addEventListener('click', function (event) {
             if (event.target === modal) {
-                modal.style.display = 'none';
-            }
-        });
-
-        document.addEventListener('keydown', function (event) {
-            if (event.key === 'Escape') {
-                modal.style.display = 'none';
+                closeModal('auth-modal');
             }
         });
 
@@ -614,16 +714,10 @@ async function setupAuth() {
 
         logoutButton.addEventListener('click', async function () {
             try {
-                const { signOut } = await import(
-                    'https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js'
-                );
-
                 await signOut(auth);
-
-                console.log('👋 Пользователь вышел из аккаунта');
-
+                console.log('Пользователь вышел из аккаунта.');
             } catch (error) {
-                console.error('❌ Ошибка выхода:', error);
+                console.error('Ошибка выхода:', error);
                 alert('Не удалось выйти из аккаунта.');
             }
         });
@@ -631,29 +725,37 @@ async function setupAuth() {
         onAuthStateChanged(auth, function (user) {
             updateAuthUI(user);
 
-            const adminNavItem = document.getElementById('admin-nav-item');
+            const adminNavItem =
+                document.getElementById('admin-nav-item');
 
             if (adminNavItem) {
                 adminNavItem.style.display =
-                    user && user.email === 'admin@gmail.com' ? 'list-item' : 'none';
+                    user && user.email === 'admin@gmail.com'
+                        ? 'list-item'
+                        : 'none';
             }
         });
 
-        console.log('🔐 Авторизация успешно настроена!');
+        console.log('Авторизация настроена.');
 
     } catch (error) {
-        console.error('❌ Ошибка настройки авторизации:', error);
+        console.error('Ошибка настройки авторизации:', error);
     }
 }
 
-// ПЕРЕКЛЮЧЕНИЕ ФОРМ
+// =============================================
+// ПЕРЕКЛЮЧЕНИЕ ФОРМ АВТОРИЗАЦИИ
+// =============================================
 
 function setupAuthTabs() {
     const loginTab = document.getElementById('login-tab');
     const registerTab = document.getElementById('register-tab');
-
     const loginForm = document.getElementById('login-form');
     const registerForm = document.getElementById('register-form');
+
+    if (!loginTab || !registerTab || !loginForm || !registerForm) {
+        return;
+    }
 
     loginTab.addEventListener('click', function () {
         loginTab.classList.add('active');
@@ -676,19 +778,22 @@ function setupAuthTabs() {
     });
 }
 
+// =============================================
 // РЕГИСТРАЦИЯ
+// =============================================
 
 async function signUp(event) {
     event.preventDefault();
+
+    const form = event.currentTarget;
+    const button = form.querySelector('button[type="submit"]');
 
     const name = document.getElementById('register-name').value.trim();
     const email = document.getElementById('register-email').value.trim();
     const password = document.getElementById('register-password').value;
 
-    const button = event.currentTarget.querySelector('button[type="submit"]');
-
     try {
-        const auth = await waitForAuth();
+        await waitForFirebase();
 
         if (!name) {
             throw new Error('Введите имя пользователя.');
@@ -698,12 +803,10 @@ async function signUp(event) {
         button.textContent = 'Регистрация...';
 
         const { createUserWithEmailAndPassword, updateProfile } =
-            await import(
-                'https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js'
-            );
+            await authModule;
 
         const result = await createUserWithEmailAndPassword(
-            auth,
+            window.auth,
             email,
             password
         );
@@ -712,18 +815,17 @@ async function signUp(event) {
             displayName: name
         });
 
-        console.log('✅ Пользователь зарегистрирован:', email);
-
         updateAuthUI(result.user);
 
-        document.getElementById('auth-modal').style.display = 'none';
+        closeModal('auth-modal');
 
-        document.getElementById('register-form').reset();
-
+        form.reset();
         clearAuthMessage();
 
+        console.log('Пользователь зарегистрирован:', email);
+
     } catch (error) {
-        console.error('❌ Ошибка регистрации:', error);
+        console.error('Ошибка регистрации:', error);
         showAuthMessage(getAuthErrorMessage(error), true);
 
     } finally {
@@ -732,44 +834,44 @@ async function signUp(event) {
     }
 }
 
+// =============================================
 // ВХОД
+// =============================================
 
 async function signIn(event) {
     event.preventDefault();
 
+    const form = event.currentTarget;
+    const button = form.querySelector('button[type="submit"]');
+
     const email = document.getElementById('login-email').value.trim();
     const password = document.getElementById('login-password').value;
 
-    const button = event.currentTarget.querySelector('button[type="submit"]');
-
     try {
-        const auth = await waitForAuth();
+        await waitForFirebase();
 
         button.disabled = true;
         button.textContent = 'Вход...';
 
-        const { signInWithEmailAndPassword } = await import(
-            'https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js'
-        );
+        const { signInWithEmailAndPassword } = await authModule;
 
         const result = await signInWithEmailAndPassword(
-            auth,
+            window.auth,
             email,
             password
         );
 
-        console.log('✅ Пользователь вошёл:', email);
-
         updateAuthUI(result.user);
 
-        document.getElementById('auth-modal').style.display = 'none';
+        closeModal('auth-modal');
 
-        document.getElementById('login-form').reset();
-
+        form.reset();
         clearAuthMessage();
 
+        console.log('Пользователь вошёл:', email);
+
     } catch (error) {
-        console.error('❌ Ошибка входа:', error);
+        console.error('Ошибка входа:', error);
         showAuthMessage(getAuthErrorMessage(error), true);
 
     } finally {
@@ -778,13 +880,19 @@ async function signIn(event) {
     }
 }
 
-// ОБНОВЛЕНИЕ ИНТЕРФЕЙСА
+// =============================================
+// ОБНОВЛЕНИЕ ИНТЕРФЕЙСА ПОЛЬЗОВАТЕЛЯ
+// =============================================
 
 function updateAuthUI(user) {
     const loginButton = document.getElementById('login-btn');
     const userMenu = document.getElementById('user-menu');
     const userName = document.getElementById('user-name');
     const addGameWrapper = document.getElementById('add-game-wrapper');
+
+    if (!loginButton || !userMenu || !userName || !addGameWrapper) {
+        return;
+    }
 
     if (user) {
         loginButton.style.display = 'none';
@@ -794,7 +902,7 @@ function updateAuthUI(user) {
 
         addGameWrapper.style.display = 'block';
 
-        console.log('👤 Авторизован:', user.displayName || user.email);
+        console.log('Авторизован:', user.displayName || user.email);
 
     } else {
         loginButton.style.display = 'block';
@@ -804,11 +912,13 @@ function updateAuthUI(user) {
 
         addGameWrapper.style.display = 'none';
 
-        console.log('🔒 Пользователь не авторизован');
+        console.log('Пользователь не авторизован.');
     }
 }
 
-// ОБРАБОТКА ОШИБОК FIREBASE
+// =============================================
+// ОБРАБОТКА ОШИБОК АВТОРИЗАЦИИ
+// =============================================
 
 function getAuthErrorMessage(error) {
     switch (error.code) {
@@ -837,10 +947,10 @@ function getAuthErrorMessage(error) {
     }
 }
 
-// СООБЩЕНИЯ АВТОРИЗАЦИИ
-
 function showAuthMessage(message, isError = false) {
     const element = document.getElementById('auth-message');
+
+    if (!element) return;
 
     element.textContent = message;
     element.style.color = isError ? '#b52b2b' : 'var(--green-btn)';
@@ -848,152 +958,175 @@ function showAuthMessage(message, isError = false) {
 
 function clearAuthMessage() {
     const element = document.getElementById('auth-message');
-    element.textContent = '';
+
+    if (element) {
+        element.textContent = '';
+    }
 }
 
 // =============================================
-// ЛАБОРАТОРНАЯ №9: ЛИДЕРБОРД
+// ЛИДЕРБОРД — ЗАГРУЗКА ТОП-10
 // =============================================
-
-// ==========================================
-// ЗАГРУЗКА ТОП-10 РЕКОРДОВ
-// ==========================================
 
 async function loadLeaderboard(gameFilter = '') {
     const tbody = document.getElementById('leaderboard-body');
 
-    if (!tbody) return;
+    if (!tbody || !window.db) return;
 
-    tbody.innerHTML = '<tr><td colspan="4" style="text-align: center;">Загрузка...</td></tr>';
+    tbody.innerHTML = '';
+
+    const loadingRow = document.createElement('tr');
+    const loadingCell = document.createElement('td');
+
+    loadingCell.colSpan = 4;
+    loadingCell.style.textAlign = 'center';
+    loadingCell.textContent = 'Загрузка...';
+
+    loadingRow.appendChild(loadingCell);
+    tbody.appendChild(loadingRow);
 
     try {
-        const { collection, query, orderBy, limit, where, getDocs } = await import(
-            'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js'
-        );
+        const { collection, query, orderBy, limit, where, getDocs } =
+            await firestoreModule;
 
-        let q;
+        const scoresCollection = collection(window.db, 'scores');
 
-        if (gameFilter) {
-            q = query(
-                collection(window.db, 'scores'),
+        const leaderboardQuery = gameFilter
+            ? query(
+                scoresCollection,
                 where('gameTitle', '==', gameFilter),
                 orderBy('score', 'desc'),
                 limit(10)
-            );
-        } else {
-            q = query(
-                collection(window.db, 'scores'),
+            )
+            : query(
+                scoresCollection,
                 orderBy('score', 'desc'),
                 limit(10)
             );
-        }
 
-        const querySnapshot = await getDocs(q);
+        const querySnapshot = await getDocs(leaderboardQuery);
 
-        const scores = [];
-
-        querySnapshot.forEach(function(doc) {
-            scores.push(doc.data());
+        const scores = querySnapshot.docs.map(function (document) {
+            return document.data();
         });
 
-        console.log('🏆 Загружено рекордов:', scores.length);
+        console.log('Загружено рекордов:', scores.length);
 
         renderLeaderboard(scores);
 
     } catch (error) {
-        console.error('❌ Ошибка загрузки лидерборда:', error);
+        console.error('Ошибка загрузки лидерборда:', error);
 
-        tbody.innerHTML = `
-            <tr>
-                <td colspan="4" style="text-align: center; color: #c0392b;">
-                    ❌ Ошибка загрузки рекордов: ${error.message}
-                </td>
-            </tr>
-        `;
+        tbody.innerHTML = '';
+
+        const row = document.createElement('tr');
+        const cell = document.createElement('td');
+
+        cell.colSpan = 4;
+        cell.style.textAlign = 'center';
+        cell.style.color = '#c0392b';
+        cell.textContent = `Ошибка загрузки рекордов: ${error.message}`;
+
+        row.appendChild(cell);
+        tbody.appendChild(row);
     }
 }
 
-// ==========================================
-// ОТРИСОВКА ТАБЛИЦЫ
-// ==========================================
+// =============================================
+// ЛИДЕРБОРД — ОТРИСОВКА
+// =============================================
 
 function renderLeaderboard(scores) {
     const tbody = document.getElementById('leaderboard-body');
 
     if (!tbody) return;
 
+    tbody.innerHTML = '';
+
     if (scores.length === 0) {
-        tbody.innerHTML = `
-            <tr>
-                <td colspan="4" style="text-align: center;">
-                    Пока нет рекордов
-                </td>
-            </tr>
-        `;
+        const row = document.createElement('tr');
+        const cell = document.createElement('td');
+
+        cell.colSpan = 4;
+        cell.style.textAlign = 'center';
+        cell.textContent = 'Пока нет рекордов';
+
+        row.appendChild(cell);
+        tbody.appendChild(row);
         return;
     }
 
     const medals = ['🥇', '🥈', '🥉'];
 
-    tbody.innerHTML = '';
-
-    scores.forEach(function(score, index) {
-        const tr = document.createElement('tr');
+    scores.forEach(function (score, index) {
+        const row = document.createElement('tr');
 
         const place = index < 3
-            ? medals[index] + ' ' + (index + 1)
-            : index + 1;
+            ? `${medals[index]} ${index + 1}`
+            : String(index + 1);
 
         const cells = [
             place,
-            score.playerName,
+            score.playerName || 'Неизвестный игрок',
             Number(score.score).toLocaleString(),
-            score.gameTitle
+            score.gameTitle || 'Неизвестная игра'
         ];
 
-        cells.forEach(function(value, cellIndex) {
-            const td = document.createElement('td');
+        cells.forEach(function (value, cellIndex) {
+            const cell = document.createElement('td');
 
             if (cellIndex === 0 || cellIndex === 2) {
                 const strong = document.createElement('strong');
+
                 strong.textContent = value;
-                td.appendChild(strong);
+                cell.appendChild(strong);
             } else {
-                td.textContent = value;
+                cell.textContent = value;
             }
 
-            tr.appendChild(td);
+            row.appendChild(cell);
         });
 
-        tbody.appendChild(tr);
+        tbody.appendChild(row);
     });
 }
 
-// ==========================================
-// ДОБАВЛЕНИЕ НОВОГО РЕКОРДА
-// ==========================================
+// =============================================
+// ЛИДЕРБОРД — ДОБАВЛЕНИЕ РЕКОРДА
+// =============================================
 
 function setupScoreForm() {
     const scoreForm = document.getElementById('score-form');
 
     if (!scoreForm) return;
 
-    scoreForm.addEventListener('submit', async function(event) {
+    scoreForm.addEventListener('submit', async function (event) {
         event.preventDefault();
 
-        const playerName = document.getElementById('player-name').value.trim();
-        const score = parseInt(document.getElementById('player-score').value);
-        const gameTitle = document.getElementById('game-title').value;
+        const playerName =
+            document.getElementById('player-name').value.trim();
 
-        if (!playerName || isNaN(score) || score < 0 || !gameTitle) {
-            alert('❌ Проверьте правильность заполнения полей!');
+        const score = Number(
+            document.getElementById('player-score').value
+        );
+
+        const gameTitle =
+            document.getElementById('game-title').value;
+
+        const button = scoreForm.querySelector('button[type="submit"]');
+
+        if (!playerName || !Number.isInteger(score) || score < 0 || !gameTitle) {
+            alert('Проверьте правильность заполнения полей!');
             return;
         }
 
         try {
-            const { collection, addDoc } = await import(
-                'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js'
-            );
+            await waitForFirebase();
+
+            button.disabled = true;
+            button.textContent = 'Добавление...';
+
+            const { collection, addDoc } = await firestoreModule;
 
             await addDoc(collection(window.db, 'scores'), {
                 playerName: playerName,
@@ -1002,46 +1135,53 @@ function setupScoreForm() {
                 createdAt: new Date()
             });
 
-            console.log('✅ Рекорд добавлен!');
+            console.log('Рекорд добавлен.');
 
-            alert('✅ Рекорд успешно добавлен!');
+            alert('Рекорд успешно добавлен!');
 
             scoreForm.reset();
 
-            const filter = document.getElementById('leaderboard-game-filter').value;
+            const filter = document.getElementById(
+                'leaderboard-game-filter'
+            );
 
-            await loadLeaderboard(filter);
+            await loadLeaderboard(filter?.value || '');
 
         } catch (error) {
-            console.error('❌ Ошибка добавления рекорда:', error);
-            alert('❌ Ошибка: ' + error.message);
+            console.error('Ошибка добавления рекорда:', error);
+            alert('Не удалось добавить рекорд: ' + error.message);
+
+        } finally {
+            button.disabled = false;
+            button.textContent = '➕ Добавить';
         }
     });
 }
 
-// ==========================================
+// =============================================
 // ИНИЦИАЛИЗАЦИЯ ЛИДЕРБОРДА
-// ==========================================
+// =============================================
 
 function setupLeaderboard() {
+    const tbody = document.getElementById('leaderboard-body');
+
+    if (!tbody) return;
+
     setupScoreForm();
 
     const gameFilter = document.getElementById('leaderboard-game-filter');
 
     if (gameFilter) {
-        gameFilter.addEventListener('change', function() {
+        gameFilter.addEventListener('change', function () {
             loadLeaderboard(this.value);
         });
     }
 
-    const waitForDatabase = setInterval(function() {
-        if (window.firebaseReady && window.db) {
-            clearInterval(waitForDatabase);
+    waitForFirebase()
+        .then(function () {
             loadLeaderboard();
-        }
-    }, 100);
+        })
+        .catch(function (error) {
+            console.error('Не удалось запустить лидерборд:', error);
+        });
 }
-
-document.addEventListener('DOMContentLoaded', function() {
-    setupLeaderboard();
-});

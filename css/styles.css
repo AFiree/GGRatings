@@ -704,6 +704,62 @@ footer a {
     border-radius: 8px;
 }
 
+/* ===== Поля формы добавления рекорда ===== */
+
+.score-form .form-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.score-form label {
+    font-weight: 600;
+    color: var(--dark-green);
+    font-size: 0.9rem;
+}
+
+.score-form input,
+.score-form select {
+    width: 100%;
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid #bdc9c1;
+    border-radius: 5px;
+    background-color: var(--white);
+    color: var(--dark-green);
+    font: inherit;
+}
+
+.score-form input:focus,
+.score-form select:focus {
+    outline: 1px solid var(--green);
+    border-color: var(--green);
+}
+
+.score-form input::placeholder {
+    color: #89978f;
+}
+
+.score-form select {
+    cursor: pointer;
+}
+
+/* ===== Фильтр лидерборда ===== */
+
+.leaderboard-filter select {
+    min-width: 180px;
+    background-color: var(--white);
+    color: var(--dark-green);
+    border: 1px solid #bdc9c1;
+    font: inherit;
+    cursor: pointer;
+}
+
+.leaderboard-filter select:focus {
+    outline: 1px solid var(--green);
+    border-color: var(--green);
+}
+
 .form-row {
     display: grid;
     grid-template-columns: 1fr 1fr 1fr auto;
